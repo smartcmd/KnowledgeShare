@@ -1,0 +1,15 @@
+{$HUB_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 512KB
+    }
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    }
+    reverse_proxy 127.0.0.1:18630 {
+        header_up X-Real-IP {remote_host}
+    }
+}

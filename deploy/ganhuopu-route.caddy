@@ -1,0 +1,13 @@
+# Inside the existing site. Keep the authenticated desktop route in a separate fallback handle.
+@community path / /index.html /logo.svg /art/* /assets/* /api/*
+handle @community {
+    encode zstd gzip
+    request_body {
+        max_size 512KB
+    }
+    header Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+    reverse_proxy 127.0.0.1:18630 {
+        header_up -Authorization
+        header_up X-Real-IP {remote_host}
+    }
+}

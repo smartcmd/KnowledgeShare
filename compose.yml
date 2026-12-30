@@ -1,0 +1,118 @@
+name: ganhuopu
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: 10m, max-file: "3"}
+services:
+  mysql:
+    <<: *defaults
+    image: mysql:8.4
+    mem_limit: 900m
+    command: [--server-id=101, --log-bin=mysql-bin, --binlog-format=ROW, --binlog-expire-logs-seconds=259200, --mysql-native-password=ON, --innodb-buffer-pool-size=256M, --max-connections=60, --performance-schema=OFF, --character-set-server=utf8mb4]
+    environment:
+      MYSQL_DATABASE: hub
+      MYSQL_USER: hub
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
+      CANAL_PASSWORD: ${CANAL_PASSWORD:?}
+    volumes:
+      - db:/var/lib/mysql
+      - ./deploy/replica.sh:/docker-entrypoint-initdb.d/01-replica.sh:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      retries: 30
+  redis:
+    <<: *defaults
+    image: redis:7.4-alpine
+    command: [redis-server, --appendonly, "yes", --maxmemory, 220mb, --maxmemory-policy, noeviction]
+    mem_limit: 384m
+    volumes: ["cache:/data"]
+  kafka:
+    <<: *defaults
+    image: apache/kafka:3.9.1
+    mem_limit: 850m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms192m -Xmx420m
+      KAFKA_LOG_RETENTION_HOURS: 48
+      KAFKA_LOG_SEGMENT_BYTES: 33554432
+      KAFKA_LOG_RETENTION_BYTES: 268435456
+      KAFKA_NUM_PARTITIONS: 1
+    volumes: ["queue:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL","bash -c 'echo > /dev/tcp/localhost/9092'"]
+      interval: 10s
+      retries: 18
+  canal:
+    <<: *defaults
+    image: canal/canal-server:v1.1.8
+    mem_limit: 680m
+    environment:
+      canal.serverMode: kafka
+      canal.destinations: example
+      canal.instance.master.address: mysql:3306
+      canal.instance.dbUsername: canal
+      canal.instance.dbPassword: ${CANAL_PASSWORD:?}
+      canal.instance.filter.regex: hub[.]outbox
+      canal.mq.topic: hub.changes
+      canal.mq.flatMessage: "true"
+      kafka.bootstrap.servers: kafka:9092
+      canal.instance.memory.buffer.size: "2048"
+      canal.instance.parser.parallel: "false"
+      canal.instance.tsdb.enable: "false"
+      _JAVA_OPTIONS: -Xms128m -Xmx350m -XX:ActiveProcessorCount=2
+    depends_on:
+      mysql: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    volumes: ["checkpoint:/home/admin/canal-server/conf/example"]
+  es:
+    <<: *defaults
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.8
+    mem_limit: 1650m
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      ES_JAVA_OPTS: -Xms640m -Xmx640m -XX:ActiveProcessorCount=2
+    volumes: ["search:/usr/share/elasticsearch/data"]
+  embed:
+    <<: *defaults
+    image: ganhuopu-embed:1
+    profiles: [internal-embedding]
+    mem_limit: 680m
+  app:
+    <<: *defaults
+    image: eclipse-temurin:21-jre-jammy
+    working_dir: /app
+    command: [java, -XX:ActiveProcessorCount=2, -Xms160m, -Xmx530m, -jar, hub.jar]
+    user: "10001:10001"
+    mem_limit: 1050m
+    env_file: .env.app
+    environment:
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
+    ports: ["127.0.0.1:${APP_PORT:-18630}:8080"]
+    volumes: ["./build/libs/hub.jar:/app/hub.jar:ro", "./web/dist:/app/web:ro"]
+    depends_on:
+      mysql: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      redis: {condition: service_started}
+      es: {condition: service_started}
+volumes:
+  db:
+  queue:
+  search:
+  cache:
+  checkpoint:

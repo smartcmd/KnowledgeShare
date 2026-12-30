@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Ganhuopu MySQL
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ganhuopu
+ExecStart=/usr/bin/bash /opt/ganhuopu/deploy/backup.sh
+UMask=0077
+PrivateTmp=yes
